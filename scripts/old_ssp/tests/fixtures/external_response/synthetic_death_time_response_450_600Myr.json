@@ -1,0 +1,128 @@
+{
+  "format": "quokka-old-ssp-agb-death-time-response/1",
+  "physical_qualification": "synthetic_validation_only",
+  "qualification_blockers": [
+    "built from synthetic inputs; may not activate production physics"
+  ],
+  "normalization": "per unit SSP birth mass; IMF number density normalized over the full IMF (int m xi dm = 1)",
+  "release_model": "lifetime-integrated ejecta released at death (death-time approximation, no wind history)",
+  "covers": "AGB channel only, initial masses in the stated domain; other channels and retained remnants are not included",
+  "not_a_survival_fraction": "1 - F_mass is not the surviving mass fraction of the full IMF",
+  "age_origin": "ages are SSP ages; first node a0 is the initial processed age, F(a0) = 0, deaths at or before a0 are excluded",
+  "interval_rule": "deaths in (a1, a2]",
+  "interpolation_contract": "linear in age between nodes (ssp_response.hpp); exact only for increments between export nodes; increments inside a segment are approximations (refinement gives a sampled error, not a bound), and a lifetime plateau is a jump in age that a linear interpolant cannot represent (age_jumps)",
+  "age_jumps": [],
+  "Z": 0.02,
+  "Z_provenance": "synthetic fixture: the lifetime and yield fixtures are labelled Z = 0.02",
+  "agb_domain_Msun": [
+    1.0,
+    8.0
+  ],
+  "imf": {
+    "m_min": 0.08,
+    "m_max": 120.0,
+    "m_break": 1.0,
+    "m_peak": 0.2,
+    "sigma_log10": 0.55,
+    "alpha": 2.35
+  },
+  "yield_table": {
+    "source": "scripts/old_ssp/tests/fixtures/legacy/synthetic_fraction_table.csv",
+    "sha256": "d0244e173a4ec72810513814f30306f70a2e406ead4ea18c13beae286d6d0328",
+    "status": "synthetic",
+    "coordinate": "ln",
+    "notes": [
+      "Quokka DataTable: value = fraction of birth mass, linear in ln m on a uniform ln-m grid",
+      "runtime multiplies by the birth mass and clamps out-of-range masses; this builder rejects them instead"
+    ]
+  },
+  "lifetimes": {
+    "source": "scripts/old_ssp/tests/fixtures/legacy/synthetic_lifetimes.csv",
+    "sha256": "28b085b934d111fe87e428fdc25a87ead88f2528cb3ae3ad69cea0a5bff7f83e",
+    "pairing": "synthetic",
+    "notes": [],
+    "z_dependent": true,
+    "domain_Msun": [
+      1.0,
+      8.0
+    ]
+  },
+  "code_sha256": {
+    "death_time_response.py": "6816b007e1144cf03eaebf1f116d57e6820340fa292dc59bec4e2a52d4e4e1ae",
+    "chabrier_imf.py": "28bb0f3b2849697168caeccb4b1c800a75ee53cf17be3014c16b588d8fe44e4a",
+    "old_agb_window.py": "f23c9219addf0fdb4845993c44e5701841f9bb7d08b2c6b7d0d9dc763b77e6b1"
+  },
+  "q_mass": {
+    "source": "scripts/old_ssp/tests/fixtures/legacy/synthetic_qmass.csv",
+    "sha256": "c682510f95c09c10f1d7567ef583eba2b91131601aed50aa8395fa00aab21c54",
+    "status": "synthetic"
+  },
+  "isotope_coverage": "subset",
+  "isotopes": [
+    "he4",
+    "c12",
+    "n14"
+  ],
+  "ages_s": [
+    1.420092e+16,
+    1.57788e+16,
+    1.893456e+16
+  ],
+  "F_mass": [
+    0.0,
+    0.019882613946122757,
+    0.02811473704524268
+  ],
+  "F_iso": [
+    [
+      0.0,
+      0.0008570812440986562,
+      0.0011906681467919898
+    ],
+    [
+      0.0,
+      0.00011715330770931463,
+      0.00016706909540976586
+    ],
+    [
+      0.0,
+      9.711700331534946e-05,
+      0.00013059794128823161
+    ]
+  ],
+  "segment_budget": [
+    {
+      "age_s": [
+        1.420092e+16,
+        1.57788e+16
+      ],
+      "sum_dF_iso": 0.0010713515551233203,
+      "dF_mass": 0.019882613946122757,
+      "ok": true
+    },
+    {
+      "age_s": [
+        1.57788e+16,
+        1.893456e+16
+      ],
+      "sum_dF_iso": 0.0004169836283666669,
+      "dF_mass": 0.00823212309911992,
+      "ok": true
+    }
+  ],
+  "pointwise_budget": {
+    "min_margin_Msun": 0.425,
+    "at_m_Msun": 1.0,
+    "Q_mass_there": 0.45,
+    "sum_Q_iso_there": 0.025000000000000022,
+    "ok": true,
+    "method": "exact minimum of Q_mass - sum_i Q_i on every union segment (closed-form critical points)"
+  },
+  "refinement": {
+    "kind": "sampled error at interior probes; not a bound over all ages",
+    "probes_per_segment": 3,
+    "max_abs_error_F_iso": 6.932159315213007e-06,
+    "max_error_F_iso_relative_to_isotope_total": 0.00641972013790663,
+    "max_abs_error_F_mass": 0.0001854524495949108
+  }
+}
