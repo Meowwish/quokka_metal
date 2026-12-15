@@ -1,0 +1,62 @@
+# Numerical fixtures only. Enable one list for PrescribedEvents or one or both lists for SSPJointFeedback.
+old_stars.enabled = 1
+old_stars.age = "5*Gyr"
+old_stars.metallicity = 0.014
+old_stars.seed = 20261011
+old_stars.surface_density_Msun_pc2 = 42.0
+old_stars.scale_height_pc = 245.0
+old_stars.particle_mass_Msun = 2000.0
+old_stars.surviving_fraction = 0.6
+
+old_snia.model = "prescribed_event_list"
+old_snia.allow_prescribed_validation_events = 1
+old_snia.label = "synthetic validation list v1: 8 events, quantities chosen for numerical tests only"
+old_snia.tracer_scalar = 17
+old_snia.units.time = "s"
+old_snia.units.length = "pc"
+old_snia.units.mass = "Msun"
+old_snia.units.energy = "erg"
+old_snia.units.velocity = "km/s"
+old_snia.n_events = 8
+old_snia.events.event_id       = [30,     11,     12,     14,     13,     20,     21,     22]
+old_snia.events.source_id      = [4,      0,      1,      2,      2,      3,      0,      5]
+old_snia.events.time           = [5.0e12, 5.0e11, 1.0e12, 1.5e12, 1.5e12, 2.0e12, 3.2e12, 4.0e12]
+old_snia.events.x              = [120.0,  100.0,  3.0,    65.0,   60.0,   150.0,  150.0,  10.0]
+old_snia.events.y              = [80.0,   100.0,  197.0,  62.0,   60.0,   30.0,   50.0,   190.0]
+old_snia.events.z              = [50.0,   0.0,    250.0,  -195.0, -200.0, 100.1,  498.0,  -298.0]
+old_snia.events.ejecta_mass    = [0.05,   0.05,   0.02,   0.03,   0.04,   0.05,   0.03,   0.02]
+old_snia.events.thermal_energy = [1.0e47, 1.0e47, 5.0e46, 0.0,    1.0e47, 2.0e47, 1.0e47, 3.0e46]
+old_snia.events.vx             = [10.0,   100.0,  0.0,    30.0,   -30.0,  0.0,    50.0,   -20.0]
+old_snia.events.vy             = [10.0,   0.0,    -50.0,  0.0,    30.0,   0.0,    50.0,   0.0]
+old_snia.events.vz             = [10.0,   0.0,    20.0,   -30.0,  0.0,    80.0,   50.0,   10.0]
+
+old_nsm.model = "prescribed_event_list"
+old_nsm.allow_prescribed_validation_events = 1
+old_nsm.label = "synthetic validation list v1: 8 events, quantities chosen for numerical tests only"
+old_nsm.tracer_scalar = 17
+old_nsm.units.time = "s"
+old_nsm.units.length = "pc"
+old_nsm.units.mass = "Msun"
+old_nsm.units.energy = "erg"
+old_nsm.units.velocity = "km/s"
+old_nsm.n_events = 8
+old_nsm.events.event_id       = [30,     11,     12,     14,     13,     20,     21,     22]
+old_nsm.events.source_id      = [4,      0,      1,      2,      2,      3,      0,      5]
+old_nsm.events.time           = [5.0e12, 5.0e11, 1.0e12, 1.5e12, 1.5e12, 2.0e12, 3.2e12, 4.0e12]
+old_nsm.events.x              = [120.0,  100.0,  3.0,    65.0,   60.0,   150.0,  150.0,  10.0]
+old_nsm.events.y              = [80.0,   100.0,  197.0,  62.0,   60.0,   30.0,   50.0,   190.0]
+old_nsm.events.z              = [50.0,   0.0,    250.0,  -195.0, -200.0, 100.1,  498.0,  -298.0]
+old_nsm.events.ejecta_mass    = [0.05,   0.05,   0.02,   0.03,   0.04,   0.05,   0.03,   0.02]
+old_nsm.events.thermal_energy = [1.0e47, 1.0e47, 5.0e46, 0.0,    1.0e47, 2.0e47, 1.0e47, 3.0e46]
+old_nsm.events.vx             = [10.0,   100.0,  0.0,    30.0,   -30.0,  0.0,    50.0,   -20.0]
+old_nsm.events.vy             = [10.0,   0.0,    -50.0,  0.0,    30.0,   0.0,    50.0,   0.0]
+old_nsm.events.vz             = [10.0,   0.0,    20.0,   -30.0,  0.0,    80.0,   50.0,   10.0]
+
+# Arbitrary fractions of total ejecta for testing, not an abundance pattern.
+test.isotopes = ["C12", "N14", "O16"]
+test.fractions = [0.0625, 0.0078125, 0.00048828125]
+test.nsm_fractions = [0.03125, 0.015625, 0.0009765625]
+test.expected_snia_Msun = 0.29
+test.snia_provenance = "synthetic fixed pattern"
+test.expected_nsm_Msun = 0.29
+test.nsm_provenance = "synthetic NSM pattern"
