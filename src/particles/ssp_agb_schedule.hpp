@@ -71,8 +71,9 @@ class AGBSchedule
 	/// Collective. Try (committed(), end_s] for the step (begin_s, end_s];
 	/// begin_s is the end of the previous step. Returns an empty string after a
 	/// commit or a permitted deferral, otherwise the reason and no change.
-	template <class Problem>
-	[[nodiscard]] auto advance(AGBTransfer<Problem> &tx, Particles &pc, amrex::MultiFab &gas, double begin_s, double end_s, bool final) -> std::string
+	template <class Problem, bool staged>
+	[[nodiscard]] auto advance(AGBTransfer<Problem, staged> &tx, Particles &pc, amrex::MultiFab &gas, double begin_s, double end_s, bool final)
+	    -> std::string
 	{
 		// All ranks start in the same state and only a collective transaction may
 		// change it.

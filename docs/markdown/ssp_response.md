@@ -125,3 +125,32 @@ isotopes for this test layout. An unrecognized table or isotope fails validation
 ./scripts/bash/quokka build -d 3d SSPAGBDeposition
 ./scripts/bash/quokka run -d 3d --filter '^SSPAGBDeposition' -j 2
 ```
+
+## Prescribed Ia and neutron star merger events
+
+Two 3D validation problems use the same stationary stellar catalogue. `PrescribedEvents` checks one
+event list at a time. `SSPJointFeedback` stages AGB return, Type Ia supernovae and neutron star
+mergers (NSM) on a single mesh. Both use explicit lists. Neither samples event rates or delay times.
+
+See `inputs/PrescribedEvents.toml` for the lists and their units. Set `old_snia.enabled` or
+`old_nsm.enabled` to 1 and opt in with `allow_prescribed_validation_events = 1` under each enabled
+prefix. Each event names a zero-based parent row (`source_id`) and supplies its own position,
+time since the start, bulk velocity, ejecta mass and thermal energy. The joint test uses a separate
+mass tracer for each list (scalar indices 19 and 23). For three selected isotopes, `test.fractions`
+and `test.nsm_fractions` give the mass of each isotope divided by the **full** event ejecta mass.
+Each isotope may appear only once, even with different capitalization. Keep the original
+spelling and order when restarting. Do not rescale the selected subset to sum to one. Set the corresponding `test.snia_provenance`
+or `test.nsm_provenance` and the independently expected total mass of the list in solar masses
+(`test.expected_snia_Msun` or `test.expected_nsm_Msun`). Use `test.mass_only=1` to omit event
+isotope deposition. All example events and compositions are synthetic.
+
+An event due in `(begin, end]` is deposited at the end of that interval. The parent pays for
+the entire realized release, including the kernel extending beyond either open vertical boundary.
+The lists share a mass budget and cannot spend pending AGB ejecta. A failed joint step leaves
+the mesh, parent masses and clocks unchanged. Restart checks include the lists, fractions and
+provenance. These tests check deposition on a stationary mesh without evolving the gas.
+
+```bash
+./scripts/bash/quokka build -d 3d PrescribedEvents SSPJointFeedback
+./scripts/bash/quokka run -d 3d --filter '^(PrescribedEvents|SSPJointFeedback)' -j 2
+```

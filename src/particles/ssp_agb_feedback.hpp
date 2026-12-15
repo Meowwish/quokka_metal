@@ -94,12 +94,13 @@ inline auto validExterior(std::vector<double> const &outside, int nIso) -> bool
 }
 
 // NVCC requires the enclosing functions of extended device lambdas to be publicly accessible.
-template <class Problem> struct AGBKernels {
+template <class Problem, bool staged> struct AGBKernels {
 	using Hydro = HydroSystem<Problem>;
 	static constexpr int first = Hydro::scalar0_index;
-	static constexpr int nIso = (Physics_Traits<Problem>::numPassiveScalars - 1) / 5;
+	static constexpr int nIso = (Physics_Traits<Problem>::numPassiveScalars - (staged ? 3 : 1)) / (staged ? 7 : 5);
 	static constexpr int tracer = first + 5 * nIso;
-	static_assert(AMREX_SPACEDIM == 3 && !Physics_Traits<Problem>::is_mhd_enabled && nIso > 0 && tracer + 1 == Hydro::nvar_);
+	static_assert(AMREX_SPACEDIM == 3 && !Physics_Traits<Problem>::is_mhd_enabled && nIso > 0 &&
+		      tracer + 1 + (staged ? 2 * (nIso + 1) : 0) == Hydro::nvar_);
 
 	static void updateParticles(Particles &pc, std::vector<double> const &mass, bool restore)
 	{
@@ -177,9 +178,11 @@ template <class Problem> struct AGBKernels {
 // Opt-in test layout. First four blocks match the total, SNII, WR and AGB ordering
 // of particle_deposition.hpp. A fifth block and one mass tracer isolate old AGB.
 // Wind components are lab velocity [cm/s] and specific internal energy [erg/g].
-template <class Problem> class AGBTransfer
+template <class Problem> class JointTransfer;
+template <class Problem, bool staged = false> class AGBTransfer
 {
-	using Kernels = detail::AGBKernels<Problem>;
+	friend class JointTransfer<Problem>;
+	using Kernels = detail::AGBKernels<Problem, staged>;
 	static constexpr int nIso = Kernels::nIso;
 
       public:
@@ -194,7 +197,7 @@ template <class Problem> class AGBTransfer
 		auto const &g = pc.Geom(0);
 		const auto dx = g.CellSizeArray();
 		const auto domain = g.Domain();
-		const bool valid = balance_.empty() && layout.size() == nIso && wind[3] >= 0. &&
+		const bool valid = (!staged || prior_.size() == pop_.get().rows().size()) && balance_.empty() && layout.size() == nIso && wind[3] >= 0. &&
 				   std::ranges::all_of(wind, [](double x) { return std::isfinite(x); }) && g.isPeriodic(0) && g.isPeriodic(1) &&
 				   domain.smallEnd() == amrex::IntVect(0) && domain.length().min() >= 5 && dx[0] == dx[1] && dx[0] == dx[2];
 		if (!detail::allValid(valid)) {
@@ -257,7 +260,7 @@ template <class Problem> class AGBTransfer
 		if (!detail::allValid(ok) || !detail::validParticles(pc, pop_.get(), initialInventory)) {
 			return "incompatible AGB inventory";
 		}
-		if (saved != nullptr) {
+		if (!staged && saved != nullptr) {
 			Kernels::updateParticles(pc, mass, true);
 		}
 		policy_ = policy;
@@ -422,11 +425,17 @@ template <class Problem> class AGBTransfer
 		// A tiny edge contribution can be below one ulp of the background density.
 		// Bound the sum of absolute rounding errors against this step's release.
 		if (!(combined.sum(0) <= 1.e-9 * (insideMass * invVol))) {
+			// A staged caller must reserve these debits if the schedule permits waiting.
+			if constexpr (staged) {
+				reserved_ = std::move(debits);
+			}
 			return "unresolved AGB mass increment";
 		}
 		// No state changes until the last collective validation has passed.
 		outside_ = std::move(outside);
-		Kernels::updateParticles(pc, debits, false);
+		if constexpr (!staged) {
+			Kernels::updateParticles(pc, debits, false);
+		}
 		amrex::MultiFab::Copy(gas, candidate, 0, 0, gas.nComp(), 0);
 		balance_.swap(remaining);
 		model_ = std::move(next);
@@ -468,7 +477,8 @@ template <class Problem> class AGBTransfer
 			}
 			const double initial = rows[id][3];
 			const double limit = 1.e-10 * initial + (rows[id][4] < heaviest ? allowance : 0.);
-			const bool consistent = mass[id] >= 0. && mass[id] <= initial && std::abs(mass[id] - model.remaining(id)) <= limit;
+			const bool consistent =
+			    mass[id] >= 0. && mass[id] <= initial && std::abs(mass[id] + (staged ? prior_.at(id) : 0.) - model.remaining(id)) <= limit;
 			if (!consistent) {
 				return false;
 			}
@@ -481,6 +491,9 @@ template <class Problem> class AGBTransfer
 	amrex::GpuArray<double, 4> wind_{};
 	YAML::Node policy_;
 	std::vector<double> balance_;
+	// Used only on a staged joint transfer. The AGB model does not include manual events.
+	std::vector<double> prior_;
+	std::vector<double> reserved_;
 	// Cumulative grams outside the grid at injection, lower then upper (total, isotopes).
 	std::vector<double> outside_;
 };

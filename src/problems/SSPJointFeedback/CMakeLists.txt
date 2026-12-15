@@ -1,0 +1,67 @@
+if(AMReX_SPACEDIM EQUAL 3)
+    quokka_add_problem(JOB_NAME SSPJointFeedback ADD_TEST OFF)
+    set(input ${QuokkaCode_SOURCE_DIR}/inputs/PrescribedEvents.toml)
+    set(ia old_snia.enabled=1 old_snia.tracer_scalar=19)
+    set(nsm old_nsm.enabled=1 old_nsm.tracer_scalar=23)
+    set(small old_stars.particle_mass_Msun=0.075 old_stars.surface_density_Msun_pc2=0.001575)
+    set(paired_input ${QuokkaCode_SOURCE_DIR}/inputs/SSPJointFeedback.toml)
+    set(paired_dir ${CMAKE_CURRENT_BINARY_DIR}/cohorts)
+    file(MAKE_DIRECTORY ${paired_dir})
+    add_test(NAME SSPJointFeedback_cohorts COMMAND SSPJointFeedback ${paired_input} test.save=1 ${QuokkaTestParams} WORKING_DIRECTORY ${paired_dir})
+    set_tests_properties(SSPJointFeedback_cohorts PROPERTIES FIXTURES_SETUP cohort_checkpoint)
+    add_test(NAME SSPJointFeedback_cohorts_restart COMMAND SSPJointFeedback ${paired_input} test.restart=1 ${QuokkaTestParams} WORKING_DIRECTORY ${paired_dir})
+    set_tests_properties(SSPJointFeedback_cohorts_restart PROPERTIES FIXTURES_REQUIRED cohort_checkpoint)
+    set(folder ${CMAKE_CURRENT_BINARY_DIR}/checkpoint)
+    file(MAKE_DIRECTORY ${folder})
+    add_test(NAME SSPJointFeedback_Ia COMMAND SSPJointFeedback ${input} ${ia} test.save=1 ${QuokkaTestParams} WORKING_DIRECTORY ${folder})
+    set_tests_properties(SSPJointFeedback_Ia PROPERTIES FIXTURES_SETUP joint_checkpoint)
+    add_test(NAME SSPJointFeedback_NSM COMMAND SSPJointFeedback ${input} ${nsm} ${QuokkaTestParams})
+    add_test(NAME SSPJointFeedback_wait COMMAND SSPJointFeedback ${input} ${ia} test.wait=1 ${QuokkaTestParams})
+    add_test(NAME SSPJointFeedback_manual_only COMMAND SSPJointFeedback ${input} ${nsm} test.agb=0 ${QuokkaTestParams})
+    # Empty event patterns must not bypass layout validation.
+    add_test(NAME SSPJointFeedback_alias COMMAND ${CMAKE_COMMAND}
+        "-DCMD=$<TARGET_FILE:SSPJointFeedback>%%${input}%%old_snia.enabled=1%%old_snia.tracer_scalar=19%%test.agb=0%%test.mass_only=1%%test.isotopes=C12 c12 O16"
+        -DEXPECT=abort "-DREQUIRE=invalid joint configuration" -P ${CMAKE_CURRENT_SOURCE_DIR}/../SSPResponse/check_run.cmake)
+    add_test(NAME SSPJointFeedback_overdraw COMMAND SSPJointFeedback ${input} ${ia} ${small} test.overdraw=1 ${QuokkaTestParams})
+    add_test(NAME SSPJointFeedback_reserved COMMAND SSPJointFeedback ${input} ${nsm} ${small} test.overdraw=1 test.defer=1 ${QuokkaTestParams})
+    # No NSM has occurred at the checkpoint. Both its pending list and the completed Ia prefix must survive.
+    set(late_dir ${CMAKE_CURRENT_BINARY_DIR}/late)
+    file(MAKE_DIRECTORY ${late_dir})
+    set(late "old_nsm.events.time=5e12 2e12 2.2e12 2.8e12 2.9e12 3e12 3.2e12 4e12")
+    add_test(NAME SSPJointFeedback_late COMMAND SSPJointFeedback ${input} ${ia} ${nsm} "${late}" test.save=1 ${QuokkaTestParams} WORKING_DIRECTORY ${late_dir})
+    set_tests_properties(SSPJointFeedback_late PROPERTIES FIXTURES_SETUP late_checkpoint)
+    add_test(NAME SSPJointFeedback_late_restart COMMAND SSPJointFeedback ${input} ${ia} ${nsm} "${late}" test.restart=1 ${QuokkaTestParams} WORKING_DIRECTORY ${late_dir})
+    set_tests_properties(SSPJointFeedback_late_restart PROPERTIES FIXTURES_REQUIRED late_checkpoint)
+    add_test(NAME SSPJointFeedback_mass_only COMMAND SSPJointFeedback ${input} ${ia} ${nsm} test.mass_only=1 ${QuokkaTestParams})
+    set(both_dir ${CMAKE_CURRENT_BINARY_DIR}/both)
+    file(MAKE_DIRECTORY ${both_dir})
+    add_test(NAME SSPJointFeedback_both COMMAND SSPJointFeedback ${input} ${ia} ${nsm} test.save=1 ${QuokkaTestParams} WORKING_DIRECTORY ${both_dir})
+    set_tests_properties(SSPJointFeedback_both PROPERTIES FIXTURES_SETUP both_checkpoint)
+    add_test(NAME SSPJointFeedback_both_overdraw COMMAND SSPJointFeedback ${input} ${ia} ${nsm} test.overdraw=1
+        old_stars.particle_mass_Msun=0.12 old_stars.surface_density_Msun_pc2=0.00252 ${QuokkaTestParams})
+    add_test(NAME SSPJointFeedback_both_wait COMMAND SSPJointFeedback ${input} ${ia} ${nsm} test.wait=1 test.isotope_fault=1 ${QuokkaTestParams})
+    if(AMReX_MPI AND MPIEXEC_EXECUTABLE)
+        add_test(NAME SSPJointFeedback_restart_mpi COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
+            $<TARGET_FILE:SSPJointFeedback> ${MPIEXEC_POSTFLAGS} ${input} ${ia} test.restart=1 ${QuokkaTestParams} WORKING_DIRECTORY ${folder})
+        set_tests_properties(SSPJointFeedback_restart_mpi PROPERTIES FIXTURES_REQUIRED joint_checkpoint PROCESSORS 2)
+        add_test(NAME SSPJointFeedback_NSM_mpi COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
+            $<TARGET_FILE:SSPJointFeedback> ${MPIEXEC_POSTFLAGS} ${input} ${nsm} ${QuokkaTestParams})
+        set_tests_properties(SSPJointFeedback_NSM_mpi PROPERTIES PROCESSORS 2)
+        # The first batch is confined to the upper boundary. Its cells need not belong to rank zero.
+        add_test(NAME SSPJointFeedback_boundary_mpi COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
+            $<TARGET_FILE:SSPJointFeedback> ${MPIEXEC_POSTFLAGS} ${input} ${ia}
+            "old_snia.events.z=50 498 498 498 498 100.1 498 -298" ${QuokkaTestParams})
+        set_tests_properties(SSPJointFeedback_boundary_mpi PROPERTIES PROCESSORS 2)
+        foreach(mode IN ITEMS fresh restart)
+            add_test(NAME SSPJointFeedback_both_${mode}_mpi COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
+                $<TARGET_FILE:SSPJointFeedback> ${MPIEXEC_POSTFLAGS} ${input} ${ia} ${nsm} test.restart=$<STREQUAL:${mode},restart>
+                ${QuokkaTestParams} WORKING_DIRECTORY ${both_dir})
+            set_tests_properties(SSPJointFeedback_both_${mode}_mpi PROPERTIES PROCESSORS 2)
+        endforeach()
+        set_tests_properties(SSPJointFeedback_both_restart_mpi PROPERTIES FIXTURES_REQUIRED both_checkpoint)
+    endif()
+    if(QUOKKA_FIXED_AGB_K16_TABLE)
+        add_test(NAME SSPJointFeedback_both_K16 COMMAND SSPJointFeedback ${input} ${ia} ${nsm} old_agb.table=${QUOKKA_FIXED_AGB_K16_TABLE} ${QuokkaTestParams})
+        add_test(NAME SSPJointFeedback_K16 COMMAND SSPJointFeedback ${input} ${ia} old_agb.table=${QUOKKA_FIXED_AGB_K16_TABLE} ${QuokkaTestParams})
+    endif()
+endif()
