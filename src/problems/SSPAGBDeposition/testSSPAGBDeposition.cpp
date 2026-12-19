@@ -4,6 +4,7 @@
 #include "AMReX_VisMF.H"
 #include "QuokkaSimulation.hpp"
 #include "particles/ssp_agb_feedback.hpp"
+#include "particles/ssp_agb_schedule.hpp"
 #include "util/time_units.hpp"
 
 #include <cmath>
@@ -115,6 +116,98 @@ void require(bool ok, std::string const &what)
 {
 	if (!ok) {
 		ssp::fail("SSPAGBDeposition: " + what);
+	}
+}
+
+auto copyOf(amrex::MultiFab const &state) -> amrex::MultiFab
+{
+	amrex::MultiFab copy(state.boxArray(), state.DistributionMap(), state.nComp(), 0);
+	amrex::MultiFab::Copy(copy, state, 0, 0, state.nComp(), 0);
+	return copy;
+}
+
+auto sameGas(amrex::MultiFab const &a, amrex::MultiFab const &b) -> bool
+{
+	auto diff = copyOf(a);
+	amrex::MultiFab::Subtract(diff, b, 0, 0, a.nComp(), 0);
+	for (int c = 0; c < a.nComp(); ++c) {
+		if (diff.norm0(c) != 0.) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// Set the density to 2^60 times the total birth mass divided by one cell volume. Every increment then rounds away, rho + dm == rho,
+// and AGBTransfer itself rejects the step as unresolved. All other fields are those of the gas.
+auto denseCopy(amrex::MultiFab const &state, disk::Population const &pop, double volume) -> amrex::MultiFab
+{
+	double birth = 0.;
+	for (auto const &row : pop.rows()) {
+		birth += row[4];
+	}
+	auto dense = copyOf(state);
+	dense.setVal(std::ldexp(birth / volume, 60), DiskHydro::density_index, 1, 0);
+	return dense;
+}
+
+// Start from the ordinary deposit fixture at dt. Force two unresolved attempts on a dense copy,
+// then settle the entire interval on the original mesh. The existing end-state oracle still applies.
+void checkSchedule(Transfer &transfer, disk::Particles &pc, amrex::MultiFab &state, disk::Population const &pop, double volume)
+{
+	using Schedule = disk::AGBSchedule;
+	constexpr double rejected = 1.75 * dt;
+	constexpr double later = 1.875 * dt;
+	constexpr double cap = 2. * dt - rejected;
+	const auto before = transfer.checkpoint();
+	const auto gas = copyOf(state);
+	auto dense = denseCopy(state, pop, volume);
+	const auto denseGas = copyOf(dense);
+	const auto unchanged = [&]() {
+		require(YAML::Dump(before) == YAML::Dump(transfer.checkpoint()), "changed AGB ledger");
+		require(sameGas(dense, denseGas) && sameGas(state, gas), "changed gas before AGB commit");
+		require(disk::detail::validParticles(pc, pop, before["remaining_g"].as<std::vector<double>>()), "changed AGB inventory");
+	};
+
+	Schedule strict;
+	require(strict.initialize(dt, dt, 0.).empty(), "strict schedule");
+	require(strict.advance(transfer, pc, dense, dt, rejected, false) == disk::agb_unresolved_error && !strict.pending(), "zero cap deferred");
+	unchanged();
+	for (const double limit : {std::nextafter(cap, 0.), cap}) {
+		Schedule schedule;
+		require(schedule.initialize(dt, dt, limit).empty(), "fresh AGB schedule");
+		require(schedule.advance(transfer, pc, dense, dt, rejected, false).empty() && schedule.pending(), "first deferral");
+		require(schedule.advance(transfer, pc, dense, rejected, later, false).empty() && schedule.committed() == dt, "second deferral");
+		unchanged();
+
+		const auto record = YAML::Load(YAML::Dump(schedule.checkpoint()));
+		require(record["first_reject_s"].as<double>() == rejected, "first rejection time moved");
+		auto changed = YAML::Clone(record);
+		changed["first_reject_s"] = later;
+		Schedule restored;
+		require(!restored.initialize(later, dt, limit, &changed).empty(), "accepted altered rejection time");
+		require(!restored.initialize(later, dt, limit).empty(), "accepted missing schedule");
+		require(!restored.initialize(later, dt, 2. * limit, &record).empty(), "accepted changed cap");
+		require(restored.initialize(later, dt, limit, &record).empty() && restored.pending(), "pending restart");
+		if (limit < cap) {
+			require(restored.advance(transfer, pc, state, later, 2. * dt, false) == "AGB deferral exceeds the cap", "late AGB return");
+		} else {
+			require(restored.advance(transfer, pc, dense, later, 2. * dt, true) == "unsettled AGB return at the final step",
+				"dropped final AGB return");
+			if (amrex::ParallelDescriptor::NProcs() > 1) {
+				const bool final = amrex::ParallelDescriptor::IOProcessor();
+				require(!restored.advance(transfer, pc, state, later, 2. * dt, final).empty(), "accepted inconsistent ranks");
+			}
+		}
+		require(YAML::Dump(record) == YAML::Dump(restored.checkpoint()), "changed schedule on failure");
+		unchanged();
+		if (limit == cap) {
+			require(restored.advance(transfer, pc, state, later, 2. * dt, true).empty() && !restored.pending() && restored.committed() == 2. * dt,
+				"failed to settle at the cap");
+			const auto settled = YAML::Load(YAML::Dump(restored.checkpoint()));
+			Schedule next;
+			require(next.initialize(2. * dt, 2. * dt, limit, &settled).empty() && !next.pending(), "settled restart");
+		}
 	}
 }
 
@@ -242,7 +335,13 @@ auto problem_main() -> int
 		amrex::VisMF::Write(state, "mesh");
 	}
 	checkRejection(transfer, *pc, state, pop);
-	AMREX_ALWAYS_ASSERT(transfer.advance(*pc, state, dt, 2 * dt).empty());
+	bool schedule = false;
+	amrex::ParmParse("test").query("schedule", schedule);
+	if (schedule) {
+		checkSchedule(transfer, *pc, state, pop, volume);
+	} else {
+		AMREX_ALWAYS_ASSERT(transfer.advance(*pc, state, dt, 2 * dt).empty());
+	}
 	const auto final = transfer.checkpoint();
 	const auto mass = final["remaining_g"].as<std::vector<double>>();
 	AMREX_ALWAYS_ASSERT(disk::detail::validParticles(*pc, pop, mass));

@@ -30,4 +30,15 @@ if(AMReX_SPACEDIM EQUAL 3)
             WORKING_DIRECTORY ${edge_dir})
         set_tests_properties(SSPAGBDeposition_open_z_restart_mpi PROPERTIES FIXTURES_REQUIRED agb_open_z_checkpoint PROCESSORS 2)
     endif()
+
+    add_test(NAME SSPAGBDeposition_schedule COMMAND SSPAGBDeposition ${single_input} test.open_z=1 test.restart=1 test.schedule=1 ${QuokkaTestParams}
+        WORKING_DIRECTORY ${edge_dir})
+    set_tests_properties(SSPAGBDeposition_schedule PROPERTIES FIXTURES_REQUIRED agb_open_z_checkpoint)
+    if(AMReX_MPI AND MPIEXEC_EXECUTABLE)
+        add_test(NAME SSPAGBDeposition_schedule_mpi
+            COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
+                $<TARGET_FILE:SSPAGBDeposition> ${MPIEXEC_POSTFLAGS} ${single_input} test.open_z=1 test.restart=1 test.schedule=1 ${QuokkaTestParams}
+            WORKING_DIRECTORY ${edge_dir})
+        set_tests_properties(SSPAGBDeposition_schedule_mpi PROPERTIES FIXTURES_REQUIRED agb_open_z_checkpoint PROCESSORS 2)
+    endif()
 endif()

@@ -121,3 +121,14 @@ absolute density addition errors against the in-box mass increment with a relati
 
 Running `SSPAGBDeposition` with its default input checks two age groups. The single-group tests use
 `inputs/SSPAGBReturn.toml` for both the source ledger and the mesh transfer.
+
+## Bounded deferral of small returns
+
+When the gas density is much larger than the increment, rounding can exceed the
+`1e-9` relative error limit. This can happen routinely for old populations.
+A caller may accumulate the pending interval and retry from the last successful age.
+Only insufficient resolution permits deferral. The caller sets a maximum wait in
+seconds from the first rejection and must settle the final interval successfully.
+Zero disables waiting. Depending on the gas density, source mass and timestep,
+release can lag the nominal time by several kyr. Check the actual delay in each run.
+Restart requires both the transfer and the schedule records.
