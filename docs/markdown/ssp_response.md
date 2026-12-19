@@ -97,3 +97,27 @@ debit. An overdraw leaves the mesh and the proposed debit unchanged.
 ./scripts/bash/quokka build -d 3d SSPAGBDeposition
 ./scripts/bash/quokka run -d 3d --filter '^SSPAGBDeposition' -j 2
 ```
+
+## AGB deposition on a test mesh (beta)
+
+`SSPAGBDeposition` checks a single level of cell-centred, double-precision gas in CGS units.
+The integer domain starts at zero. Use cubic cells, at least five per axis, periodic x and y,
+and periodic or open z. The test does not advance hydrodynamics or enable MHD.
+The existing chemical feedback Wendland C2 kernel has a two-cell radius. The transfer allocates
+two ghost layers on its scratch mesh and updates only valid cells of the caller's gas state.
+
+For each age group, the transfer rounds the mass contributions to a common unit before summing
+across ranks. The parent loses the full realized mass. With open z boundaries the checkpoint
+reports the part of the kernel above and below the box separately from the mass added to the grid.
+This records where ejecta were injected. Measuring subsequent outflow requires a separate flux budget.
+The test layout stores total, SNII, WR, AGB and old AGB isotope blocks, followed by an old AGB
+mass tracer. The AGB and old AGB fields overlap by design. Do not sum them to obtain total metals.
+The transfer requires exactly `5 * nIso + 1` passive scalars in this order.
+A driver with a different layout must supply a matching implementation before enabling this transfer.
+
+The caller supplies wind velocity in cm/s and specific internal energy in erg/g. The test sums
+absolute density addition errors against the in-box mass increment with a relative tolerance of
+`1e-9`. An unresolved increment fails without committing the transfer.
+
+Running `SSPAGBDeposition` with its default input checks two age groups. The single-group tests use
+`inputs/SSPAGBReturn.toml` for both the source ledger and the mesh transfer.
