@@ -85,3 +85,15 @@ On restart the catalogue, response, isotope order, prior losses and elapsed time
 ./scripts/bash/quokka build -d 3d FixedStellarDisk SSPAGBReturn
 ./scripts/bash/quokka run -d 3d --filter '^(FixedStellarDisk|SSPAGBReturn)' -j 2
 ```
+
+## Single-source AGB deposition (beta)
+
+`SSPAGBDeposition` checks a single source on a scratch mesh. The existing chemical
+feedback Wendland C2 kernel distributes ejecta within two cells. Each contribution
+is rounded to an integer number of mass units. The sum of those units gives the source
+debit. An overdraw leaves the mesh and the proposed debit unchanged.
+
+```bash
+./scripts/bash/quokka build -d 3d SSPAGBDeposition
+./scripts/bash/quokka run -d 3d --filter '^SSPAGBDeposition' -j 2
+```
