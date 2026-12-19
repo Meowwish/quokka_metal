@@ -132,3 +132,18 @@ seconds from the first rejection and must settle the final interval successfully
 Zero disables waiting. Depending on the gas density, source mass and timestep,
 release can lag the nominal time by several kyr. Check the actual delay in each run.
 Restart requires both the transfer and the schedule records.
+
+## Optional K16 response
+
+The default tests use synthetic data. To run the additional K16 tests, point the CMake variable
+`QUOKKA_FIXED_AGB_K16_TABLE` at the absolute path of the external `K16_Z014_v2` extract.
+The tests pass it as `old_agb.table`. The file format and digest are in `src/particles/ssp_agb_k16.hpp`.
+No yield data are bundled or downloaded. The optional reader uses total ejecta at Z = 0.014 from
+Karakas & Lugaro (2016), a Kroupa IMF normalized to the full birth mass from 0.1 to 100 solar masses,
+and returns material at the tabulated lifetime. Its age domain is 0.300 to 12.185 Gyr. Select two
+isotopes for this test layout. An unrecognized table or isotope fails validation.
+
+```bash
+./scripts/bash/quokka build -d 3d SSPAGBDeposition
+./scripts/bash/quokka run -d 3d --filter '^SSPAGBDeposition' -j 2
+```

@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: MIT
 /// \file testSSPAGBDeposition.cpp
 /// \brief Deposition with periodic xy and periodic or open z. No hydro advance, cooling, gravity or other feedback.
+/// The response is an artificial fixture unless old_agb.table names an external K16 file (particles/ssp_agb_k16.hpp).
+/// The population, the gas and the wind are artificial test values in both cases.
 #include "AMReX_VisMF.H"
 #include "QuokkaSimulation.hpp"
 #include "particles/ssp_agb_feedback.hpp"
+#include "particles/ssp_agb_k16.hpp"
 #include "particles/ssp_agb_schedule.hpp"
 #include "util/time_units.hpp"
 
 #include <cmath>
 #include <format>
 #include <fstream>
+#include <iterator>
+#include <limits>
 
 struct DepositProblem {};
 template <> struct Physics_Traits<DepositProblem> : DefaultPhysicsTraits {
@@ -211,6 +216,44 @@ void checkSchedule(Transfer &transfer, disk::Particles &pc, amrex::MultiFab &sta
 	}
 }
 
+// Read the external table named by old_agb.table. The contents are pinned and the isotopes are chosen by name:
+// any other text and any duplicate or unknown name must be rejected and must leave the caller's table alone.
+auto loadK16(std::string const &path, std::vector<std::string> const &layout) -> ssp::Table
+{
+	using ssp::hash;
+	require(layout.size() == 2, "this driver needs exactly two isotope slots");
+	ssp::Table table;
+	const auto error = ssp::readK16(path, layout, table);
+	require(error.empty(), error);
+	require(table.ages.front() == 300. * quokka::Myr_in_s && table.ages.back() == 12185. * quokka::Myr_in_s && table.F_mass.front() == 0. &&
+		    table.isotopes == layout && table.metallicities == std::vector<double>{ssp::k16_metallicity},
+		"unexpected domain or layout of the table");
+	std::ifstream stream(path, std::ios::binary);
+	const std::string text((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+	const auto rejects = [&](std::string const &changed, std::vector<std::string> const &names) {
+		auto probe = table;
+		return !ssp::k16Table(changed, names, probe).empty() && hash(probe) == hash(table);
+	};
+	require(text.size() == ssp::k16_bytes, "could not reread the complete K16 table");
+	auto digit = text; // one digit of the last number
+	digit[digit.size() - 2] = digit[digit.size() - 2] == '1' ? '2' : '1';
+	require(rejects(digit, layout) && rejects(text.substr(0, text.size() - 1), layout) && rejects(text + "\n", layout) && rejects("", layout),
+		"contents other than the pinned file were accepted");
+	require(rejects(text, {layout[0], layout[0]}) && rejects(text, {"C12", "c12"}) && rejects(text, {"C12", "Fe999"}) && rejects(text, {"C12", ""}) &&
+		    rejects(text, {"C12", "returned_Msun"}) && rejects(text, {"C12", "lifetime_yr"}),
+		"a duplicate or unknown isotope was accepted");
+	ssp::Table probe;
+
+	// The order of the layout is the order of the table, and it is part of the identity.
+	const std::vector<std::string> reversed(layout.rbegin(), layout.rend());
+	const auto nA = static_cast<std::ptrdiff_t>(table.ages.size());
+	require(ssp::k16Table(text, reversed, probe).empty() && hash(probe) != hash(table) && probe.F_mass == table.F_mass &&
+		    std::equal(probe.F_iso.begin(), probe.F_iso.begin() + nA, table.F_iso.begin() + nA) &&
+		    std::equal(probe.F_iso.begin() + nA, probe.F_iso.end(), table.F_iso.begin()),
+		"the reversed layout does not reverse the isotope columns");
+	return table;
+}
+
 // Sum the two exterior contributions for each field. These are parts of the injection
 // stencil, not fluxes of gas through the faces.
 auto outside(YAML::Node const &snapshot, bool openZ) -> std::array<double, 3>
@@ -267,6 +310,68 @@ void checkGroups(Transfer &transfer, disk::Particles &pc, amrex::MultiFab &state
 	AMREX_ALWAYS_ASSERT(std::abs((integrated(DiskHydro::energy_index) - energy) / (mass * specific) - 1.) < 1.e-9);
 }
 
+// Real table, after the three intervals (0, dt/2], (dt/2, dt], (dt, 2 dt]: the debit of every source, the model
+// ledger and the masses on the mesh must be the increments of the table from the initial age.
+void checkK16(disk::Population const &pop, ssp::DeviceTable const &table, YAML::Node const &final, amrex::MultiFab const &state, double volume,
+	      std::array<double, 3> const &lost)
+{
+	const auto view = table.hostView();
+	auto const &c = pop.config();
+	auto const &rows = pop.rows();
+	const auto mass = final["remaining_g"].as<std::vector<double>>();
+	const double fm = view.massIncrement(c.age, c.age + 2 * dt, c.metallicity);
+	const std::vector<double> fi{view.isoIncrement(0, c.age, c.age + 2 * dt, c.metallicity), view.isoIncrement(1, c.age, c.age + 2 * dt, c.metallicity)};
+	require(final["model"]["mass_fraction"].as<double>() == fm && final["model"]["isotope_fractions"].as<std::vector<double>>() == fi,
+		"the model ledger differs from the table");
+	double birthMax = 0.;
+	double birthSum = 0.;
+	for (auto const &row : rows) {
+		birthMax = std::max(birthMax, row[4]);
+		birthSum += row[4];
+	}
+	// A source deposits within 62.5 quanta of its release in every interval (ssp_agb_deposition.hpp); allow twice
+	// that, and the rounding of the balance.
+	double quanta = 0.;
+	for (const auto &[begin, end] : {std::pair{0., dt / 2}, std::pair{dt / 2, dt}, std::pair{dt, 2 * dt}}) {
+		quanta += disk::agbQuantum(birthMax * view.massIncrement(c.age + begin, c.age + end, c.metallicity), rows.size());
+	}
+	double total = 0.;
+	double worst = 0.;
+	double inventory = 0.;
+	for (std::size_t i = 0; i < mass.size(); ++i) {
+		inventory += rows[i][3];
+		const double debit = rows[i][3] - mass[i];
+		const double expected = rows[i][4] * fm;
+		const double error = std::abs(debit - expected);
+		require(error <= 125. * quanta + 4. * std::numeric_limits<double>::epsilon() * rows[i][3],
+			std::format("source {}: debit {:.17g} g, table {:.17g} g", i, debit, expected));
+		worst = std::max(worst, error / expected);
+		total += debit;
+	}
+	// Every interval subtracts a small debit from a large balance, which rounds to the spacing of the balance: the
+	// loss of the inventory equals the grid plus exterior mass only within that accumulated absolute roundoff.
+	const double tracer = state.sum(DiskHydro::nvar_ - 1) * volume + lost[0];
+	const double roundoff = 4. * std::numeric_limits<double>::epsilon() * inventory;
+	require(fm > 0. && std::abs(tracer - total) <= roundoff + 1.e-12 * total,
+		std::format("the combined tracer {:.17g} g differs from the inventory loss {:.17g} g by more than {:.3e} g", tracer, total,
+			    roundoff + 1.e-12 * total));
+	checkMesh(state, DiskHydro::nvar_ - 1, volume, birthSum * fm - lost[0], "returned mass");
+	for (int i = 0; i < 2; ++i) {
+		for (const int offset : {0, 6, 8}) {
+			checkMesh(state, DiskHydro::scalar0_index + offset + i, volume, birthSum * fi[i] - lost[1 + i], table.table().isotopes[i]);
+		}
+	}
+	for (int comp = DiskHydro::scalar0_index + 2; comp < DiskHydro::scalar0_index + 6; ++comp) {
+		require(state.min(comp) == 1.e-28 && state.max(comp) == 1.e-28, "a scalar of another channel changed");
+	}
+	amrex::Print() << std::format("K16 table {} hash {} layout {} {}: age {:.17g} s, returned fraction {:.17g}, isotope fractions {:.17g} {:.17g}\n",
+				      table.table().model_id, ssp::hash(table.table()), table.table().isotopes[0], table.table().isotopes[1], c.age, fm, fi[0],
+				      fi[1])
+		       << std::format("K16 inventory loss {:.17g} g of birth mass {:.17g} g: relative to the table {:.3e}, largest of a source {:.3e}; "
+				      "combined tracer relative to the table {:.3e}, combined tracer minus inventory loss {:.3e} g (bound {:.3e} g)\n",
+				      total, birthSum, total / (birthSum * fm) - 1., worst, tracer / (birthSum * fm) - 1., tracer - total,
+				      roundoff + 1.e-12 * total);
+}
 } // namespace
 
 auto problem_main() -> int
@@ -286,6 +391,9 @@ auto problem_main() -> int
 	amrex::ParmParse("test").query("dump", dump);
 	amrex::Vector<std::string> layout;
 	amrex::ParmParse("old_agb").getarr("isotopes", layout);
+	// Opt-in real response. A path that is given is used or the run ends; it never falls back to the fixture.
+	std::string path;
+	const bool real = amrex::ParmParse("old_agb").query("table", path) != 0;
 	const amrex::RealBox bounds({0., 0., -300. * C::parsec}, {200. * C::parsec, 200. * C::parsec, 500. * C::parsec});
 	const amrex::Geometry geom(amrex::Box({0, 0, 0}, {15, 15, 63}), bounds, 0, {1, 1, openZ ? 0 : 1});
 	amrex::BoxArray grids(geom.Domain());
@@ -305,10 +413,30 @@ auto problem_main() -> int
 				 .F_mass = {.125, .125, .15625, .21875},
 				 .F_iso = {0., 0., 1. / 256, 4. / 256, 0., 0., 1. / 512, 3. / 512},
 				 .provenance = "artificial deposition test"};
-	const ssp::DeviceTable table(fixture);
+	const ssp::DeviceTable table(real ? loadK16(path, layout) : fixture);
+	if (real) {
+		// Check the full two-step window before writing any checkpoint.
+		const auto &config = pop.config();
+		require(config.age >= 300. * quokka::Myr_in_s && config.age <= 12180. * quokka::Myr_in_s &&
+			    table.hostView().inDomain(config.age + 2. * dt, config.metallicity),
+			"K16 requires an initial age of 300-12180 Myr, Z=0.014 and table coverage for both steps");
+		// Readable identity of the response next to the ledger, which stores the same hash.
+		const auto identity = ssp::hash(table.table());
+		if (restart) {
+			require(std::as_const(meta)["agb_response"]["table_hash"].as<std::uint64_t>(0) == identity,
+				"the checkpoint was written with another table");
+		} else {
+			meta["agb_response"]["model_id"] = table.table().model_id;
+			meta["agb_response"]["covers"] = table.table().covers;
+			meta["agb_response"]["provenance"] = table.table().provenance;
+			meta["agb_response"]["isotopes"] = table.table().isotopes;
+			meta["agb_response"]["table_hash"] = identity;
+		}
+	}
 	Transfer transfer(pop, table);
 	const auto saved = meta["transfer"];
-	constexpr auto survival = "synthetic previous losses";
+	const auto *const survival =
+	    real ? "artificial test population: the surviving fraction is an input, not a result of the K16 table" : "synthetic previous losses";
 	const auto error = transfer.initialize(*pc, layout, survival, wind, restart ? dt : 0., restart ? &saved : nullptr);
 	require(error.empty(), error);
 	const double volume = std::pow(geom.CellSize(0), 3);
@@ -329,7 +457,18 @@ auto problem_main() -> int
 			return 0;
 		}
 		AMREX_ALWAYS_ASSERT(transfer.advance(*pc, state, 0., dt / 2).empty());
-		AMREX_ALWAYS_ASSERT(state.sum(DiskHydro::nvar_ - 1) == 0.);
+		if (real) { // the first half interval of a real table returns whatever the table says
+			auto const &c = pop.config();
+			double birth = 0.;
+			for (auto const &row : pop.rows()) {
+				birth += row[4];
+			}
+			checkMesh(state, DiskHydro::nvar_ - 1, volume,
+				  birth * table.hostView().massIncrement(c.age, c.age + dt / 2, c.metallicity) - outside(transfer.checkpoint(), openZ)[0],
+				  "first half interval");
+		} else {
+			AMREX_ALWAYS_ASSERT(state.sum(DiskHydro::nvar_ - 1) == 0.);
+		}
 		AMREX_ALWAYS_ASSERT(transfer.advance(*pc, state, dt / 2, dt).empty());
 		save(meta, transfer, file);
 		amrex::VisMF::Write(state, "mesh");
@@ -346,21 +485,25 @@ auto problem_main() -> int
 	const auto mass = final["remaining_g"].as<std::vector<double>>();
 	AMREX_ALWAYS_ASSERT(disk::detail::validParticles(*pc, pop, mass));
 	const auto lost = outside(final, openZ);
-	if (openZ) {
+	if (openZ && !real) {
 		// The synthetic catalogue deliberately overlaps both faces.
 		const auto edges = final["outside_g"].as<std::array<double, 6>>();
 		require(edges[0] > 0. && edges[3] > 0., "expected both z edges to receive ejecta");
 	}
-	double total = 0.;
-	for (std::size_t i = 0; i < mass.size(); ++i) {
-		const double debit = pop.rows()[i][3] - mass[i];
-		AMREX_ALWAYS_ASSERT(std::abs(debit / pop.rows()[i][4] - 3. / 32) < 1.e-11);
-		total += debit;
-	}
-	AMREX_ALWAYS_ASSERT(std::abs((state.sum(DiskHydro::nvar_ - 1) * volume + lost[0]) / total - 1.) < 1.e-12);
-	for (const int offset : {0, 6, 8}) {
-		AMREX_ALWAYS_ASSERT(std::abs((state.sum(DiskHydro::scalar0_index + offset) * volume + lost[1]) / total - 1. / 6) < 1.e-11);
-		AMREX_ALWAYS_ASSERT(std::abs((state.sum(DiskHydro::scalar0_index + offset + 1) * volume + lost[2]) / total - 1. / 16) < 1.e-11);
+	if (real) {
+		checkK16(pop, table, final, state, volume, lost);
+	} else {
+		double total = 0.;
+		for (std::size_t i = 0; i < mass.size(); ++i) {
+			const double debit = pop.rows()[i][3] - mass[i];
+			AMREX_ALWAYS_ASSERT(std::abs(debit / pop.rows()[i][4] - 3. / 32) < 1.e-11);
+			total += debit;
+		}
+		AMREX_ALWAYS_ASSERT(std::abs((state.sum(DiskHydro::nvar_ - 1) * volume + lost[0]) / total - 1.) < 1.e-12);
+		for (const int offset : {0, 6, 8}) {
+			AMREX_ALWAYS_ASSERT(std::abs((state.sum(DiskHydro::scalar0_index + offset) * volume + lost[1]) / total - 1. / 6) < 1.e-11);
+			AMREX_ALWAYS_ASSERT(std::abs((state.sum(DiskHydro::scalar0_index + offset + 1) * volume + lost[2]) / total - 1. / 16) < 1.e-11);
+		}
 	}
 	if (dump) {
 		save(meta, transfer, "final.yaml");
